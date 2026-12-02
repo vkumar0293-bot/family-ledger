@@ -2,6 +2,7 @@
 
 A personal app to track:
 
+- **Buildings**: name, type, address, number of units, property tax, electricity and water numbers. Each building shows occupied and vacant units, monthly rent, rent collected, pending rent and deposits held. Tenants and bills can be linked to a building, and the dashboard shows rent and bills per building.
 - **Tenants and rent**: monthly rent, due day, deposit, yearly increase, agreement dates, the agreement file (PDF/photo), payment history, a 6-month rent register, and WhatsApp rent reminders.
 - **Shop collection**: one entry per day split into **Paytm / PhonePe / Cash**, with month totals, a daily chart and CSV export.
 - **Bills and reminders**: repeating bills (monthly, every 2/3/6 months, yearly). Marking a bill paid moves it to its next due date.

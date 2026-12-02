@@ -5,7 +5,7 @@
 // ---------- storage ----------
 const KEY = 'familyledger.v1';
 const blank = () => ({
-  tenants: [], rentPayments: [], collections: [], bills: [], billPayments: [],
+  buildings: [], tenants: [], rentPayments: [], collections: [], bills: [], billPayments: [],
   loans: [], loanPayments: [], settings: { remindDays: 5 },
 });
 let db = load();
@@ -76,7 +76,23 @@ const PAY_MODES = ['Cash', 'UPI', 'Paytm', 'PhonePe', 'Bank transfer', 'Cheque']
 const REPEATS = { once: ['One-time', 0], monthly: ['Every month', 1], bimonthly: ['Every 2 months', 2], quarterly: ['Every 3 months', 3], halfyearly: ['Every 6 months', 6], yearly: ['Every year', 12] };
 const BILL_CATS = ['Electricity', 'Water', 'Gas', 'Internet / Phone', 'Property tax', 'Insurance', 'Maintenance', 'School fees', 'Credit card', 'Subscription', 'Shop rent', 'Other'];
 
-const ui = { month: thisMonth() };
+const ui = { month: thisMonth(), building: 'all' };
+const BUILDING_TYPES = ['Residential', 'Commercial', 'Mixed (shops + homes)', 'Land / plot', 'Other'];
+const buildingName = id => db.buildings.find(b => b.id === id)?.name || '';
+const buildingOptions = () => [['', '— None —'], ...db.buildings.map(b => [b.id, b.name])];
+// tenant/bill place label: "Building · unit"
+const placeLabel = t => [buildingName(t.buildingId), t.unit].filter(Boolean).join(' · ');
+function buildingStats(bId, m = thisMonth()) {
+  const ts = db.tenants.filter(t => (bId === '' ? !buildingName(t.buildingId) : t.buildingId === bId));
+  const active = ts.filter(t => tenantActiveIn(t, m));
+  const st = active.map(t => rentStatus(t, m));
+  return {
+    tenants: active, occupied: active.length,
+    rent: sum(active, t => t.rent), collected: sum(st, s => s.paid), pending: sum(st, s => s.bal),
+    owed: sum(active, t => { const s = rentStatus(t, m); return arrears(t).total + (s.state !== 'overdue' ? s.bal : 0); }), deposits: sum(active, t => t.deposit),
+    expiring: active.filter(t => t.agreementEnd && daysFromToday(t.agreementEnd) <= 60).length,
+  };
+}
 
 // ---------- domain logic ----------
 function tenantActiveIn(t, m) {
@@ -164,7 +180,7 @@ function attentionItems() {
   }
   for (const t of db.tenants.filter(t => tenantActiveIn(t, m))) {
     const s = rentStatus(t, m); const d = daysFromToday(s.dueOn);
-    if (s.bal > 0 && d <= rd) items.push({ lvl: d < 0 ? 'bad' : 'warn', date: s.dueOn, title: `Rent from ${t.name} — ${money(s.bal)}`, sub: `${t.unit ? t.unit + ' · ' : ''}${d < 0 ? 'Overdue since' : 'Due'} ${dateLabel(s.dueOn)} (${relDays(d)})`, act: `<button class="btn sm" data-a="payRent" data-id="${t.id}">Record</button>` });
+    if (s.bal > 0 && d <= rd) items.push({ lvl: d < 0 ? 'bad' : 'warn', date: s.dueOn, title: `Rent from ${t.name} — ${money(s.bal)}`, sub: `${placeLabel(t) ? placeLabel(t) + ' · ' : ''}${d < 0 ? 'Overdue since' : 'Due'} ${dateLabel(s.dueOn)} (${relDays(d)})`, act: `<button class="btn sm" data-a="payRent" data-id="${t.id}">Record</button>` });
     const a = arrears(t); const prev = a.total - (s.state === 'overdue' ? s.bal : 0);
     if (prev > 0) items.push({ lvl: 'bad', date: '0000', title: `${t.name}: older rent pending ${money(prev)}`, sub: `Unpaid from earlier months`, act: `<a class="btn sm" href="#tenants">View</a>` });
     if (t.agreementEnd && !t.vacatedOn) {
@@ -233,10 +249,21 @@ function openInfo(title, html) {
 }
 
 // ---------- actions ----------
-const tenantFields = [
+const buildingFields = () => [
+  { k: 'name', label: 'Building name', required: true, placeholder: 'e.g. Main Road Complex' },
+  { k: 'type', label: 'Type', type: 'select', options: BUILDING_TYPES },
+  { k: 'address', label: 'Address', type: 'textarea', wide: true },
+  { k: 'units', label: 'Number of units / shops', type: 'number', step: 1, hint: 'Used to show vacant units' },
+  { k: 'propertyTaxId', label: 'Property tax / khata no.', placeholder: 'optional' },
+  { k: 'electricityNo', label: 'Electricity consumer no(s).', placeholder: 'optional' },
+  { k: 'waterNo', label: 'Water connection no.', placeholder: 'optional' },
+  { k: 'notes', label: 'Notes', type: 'textarea', wide: true, placeholder: 'Caretaker, society, documents location…' },
+];
+const tenantFields = () => [
   { k: 'name', label: 'Tenant name', required: true },
   { k: 'phone', label: 'Mobile number', type: 'tel', placeholder: '98xxxxxxxx' },
-  { k: 'unit', label: 'Property / unit', placeholder: 'e.g. Ground floor shop', wide: true },
+  { k: 'buildingId', label: 'Building', type: 'select', options: buildingOptions() },
+  { k: 'unit', label: 'Unit / shop / flat no.', placeholder: 'e.g. Shop 2, Ground floor' },
   { k: 'rent', label: 'Monthly rent (₹)', type: 'number', required: true },
   { k: 'dueDay', label: 'Rent due on day', type: 'number', min: 1, max: 31, step: 1, default: 5, required: true },
   { k: 'deposit', label: 'Security deposit (₹)', type: 'number' },
@@ -254,14 +281,31 @@ async function saveTenantDoc(t, file) {
   await docPut(t.docId, file);
 }
 const actions = {
-  addTenant() {
-    openForm({ title: 'Add tenant', fields: tenantFields, onSave: async v => {
+  addBuilding() {
+    openForm({ title: 'Add building', fields: buildingFields(), onSave: v => { db.buildings.push({ id: uid(), ...v }); toast('Building added'); } });
+  },
+  editBuilding(id) {
+    const b = db.buildings.find(x => x.id === id);
+    openForm({ title: 'Edit building', fields: buildingFields(), values: b,
+      onSave: v => { Object.assign(b, v); toast('Saved'); },
+      onDelete: () => {
+        // tenants and bills stay; they just become "no building"
+        for (const t of db.tenants) if (t.buildingId === id) t.buildingId = '';
+        for (const x of db.bills) if (x.buildingId === id) x.buildingId = '';
+        db.buildings = db.buildings.filter(x => x.id !== id);
+        if (ui.building === id) ui.building = 'all';
+      } });
+  },
+  filterBuilding(id) { ui.building = id; render(); },
+  addTenant(bId) {
+    const pre = typeof bId === 'string' ? bId : (ui.building !== 'all' ? ui.building : '');
+    openForm({ title: 'Add tenant', fields: tenantFields(), values: { buildingId: pre }, onSave: async v => {
       const { doc, ...rest } = v; const t = { id: uid(), ...rest }; await saveTenantDoc(t, doc); db.tenants.push(t); toast('Tenant added');
     } });
   },
   editTenant(id) {
     const t = db.tenants.find(x => x.id === id);
-    openForm({ title: 'Edit tenant', fields: tenantFields, values: t,
+    openForm({ title: 'Edit tenant', fields: tenantFields(), values: t,
       intro: t.docName ? `<div class="note">Agreement on file: ${esc(t.docName)}</div>` : '',
       onSave: async v => { const { doc, ...rest } = v; Object.assign(t, rest); await saveTenantDoc(t, doc); toast('Saved'); },
       onDelete: async () => {
@@ -300,7 +344,7 @@ const actions = {
   whatsapp(id) {
     const t = db.tenants.find(x => x.id === id); const m = thisMonth(); const s = rentStatus(t, m);
     let ph = (t.phone || '').replace(/\D/g, ''); if (ph.length === 10) ph = '91' + ph;
-    const msg = `Namaste ${t.name}, a gentle reminder that the rent of ${money(s.bal || t.rent)} for ${monthLabel(m)}${t.unit ? ` (${t.unit})` : ''} is due on ${dateLabel(s.dueOn)}. Thank you.`;
+    const msg = `Namaste ${t.name}, a gentle reminder that the rent of ${money(s.bal || t.rent)} for ${monthLabel(m)}${placeLabel(t) ? ` (${placeLabel(t)})` : ''} is due on ${dateLabel(s.dueOn)}. Thank you.`;
     window.open(`https://wa.me/${ph}?text=${encodeURIComponent(msg)}`, '_blank');
   },
 
@@ -334,6 +378,7 @@ const actions = {
       fields: [
         { k: 'name', label: 'Bill name', required: true, placeholder: 'e.g. Shop electricity' },
         { k: 'category', label: 'Category', type: 'select', options: BILL_CATS },
+        { k: 'buildingId', label: 'For building', type: 'select', options: [['', 'Home / shop / general'], ...db.buildings.map(x => [x.id, x.name])] },
         { k: 'amount', label: 'Usual amount (₹)', type: 'number', required: true },
         { k: 'dueDate', label: 'Next due date', type: 'date', required: true, default: today() },
         { k: 'repeat', label: 'Repeats', type: 'select', options: Object.entries(REPEATS).map(([k, [l]]) => [k, l]), default: 'monthly' },
@@ -350,7 +395,7 @@ const actions = {
       intro: `<div class="muted">Due ${dateLabel(b.dueDate)} · ${REPEATS[b.repeat]?.[0] || ''}</div>`,
       fields: [{ k: 'amount', label: 'Amount paid (₹)', type: 'number', required: true, default: b.amount }, { k: 'paidOn', label: 'Paid on', type: 'date', required: true, default: today() }, { k: 'mode', label: 'Mode', type: 'select', options: PAY_MODES, default: 'UPI' }, { k: 'note', label: 'Note / reference' }],
       onSave: v => {
-        db.billPayments.push({ id: uid(), billId: id, name: b.name, category: b.category, dueDate: b.dueDate, ...v });
+        db.billPayments.push({ id: uid(), billId: id, name: b.name, category: b.category, buildingId: b.buildingId || '', dueDate: b.dueDate, ...v });
         const step = REPEATS[b.repeat]?.[1] || 0;
         if (step) b.dueDate = addMonths(b.dueDate, step); else b.done = true;
         toast(step ? `Paid. Next due ${dateLabel(b.dueDate)}` : 'Paid');
@@ -449,7 +494,7 @@ function buildIcs() {
     out.push(ev('bill-' + b.id, b.dueDate, `Pay ${b.name} (${money(b.amount)})`, step ? `FREQ=MONTHLY;INTERVAL=${step}` : '', b.account ? `Account: ${b.account}` : ''));
   }
   for (const t of db.tenants.filter(t => !t.vacatedOn)) {
-    out.push(ev('rent-' + t.id, dueDateIn(thisMonth(), t.dueDay), `Collect rent: ${t.name} (${money(t.rent)})`, 'FREQ=MONTHLY', t.unit || ''));
+    out.push(ev('rent-' + t.id, dueDateIn(thisMonth(), t.dueDay), `Collect rent: ${t.name} (${money(t.rent)})`, 'FREQ=MONTHLY', placeLabel(t)));
     if (t.agreementEnd) out.push(ev('agr-' + t.id, addMonths(t.agreementEnd, -1), `Agreement ends next month: ${t.name}`, '', `Ends ${dateLabel(t.agreementEnd)}`));
   }
   for (const l of db.loans) {
@@ -548,19 +593,52 @@ function viewDashboard() {
   </section>
   <div class="card"><div class="card-head"><h3>Daily shop collection</h3><a href="#collections" class="btn sm">Add / edit</a></div>${dailyChart(m)}</div>
   <div class="card"><div class="card-head"><h3>Last 6 months — money in vs out</h3></div>${trendChart(m)}</div>
+  ${db.buildings.length ? (() => {
+    const ids = [...db.buildings.map(b => b.id), ...(db.tenants.some(t => !buildingName(t.buildingId)) ? [''] : [])];
+    const rows = ids.map(id => {
+      const s = buildingStats(id, m);
+      const bills = sum(db.billPayments.filter(p => monthOf(p.paidOn) === m && id && p.buildingId === id), p => p.amount);
+      return { id, name: id ? buildingName(id) : 'No building', units: id ? +db.buildings.find(b => b.id === id).units || 0 : 0, ...s, bills };
+    });
+    return `<div class="card"><div class="card-head"><h3>Rent by building — ${monthLabel(m)}</h3><a class="btn sm" href="#tenants">Buildings</a></div><div class="table-wrap"><table><thead><tr><th>Building</th><th class="r">Occupied</th><th class="r">Expected</th><th class="r">Collected</th><th class="r">Pending</th><th class="r">Bills paid</th><th class="r">Net</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.name)}</b></td><td class="r">${r.occupied}${r.units ? ` / ${r.units}` : ''}</td><td class="r">${money(r.rent)}</td><td class="r">${money(r.collected)}</td><td class="r" style="${r.pending ? 'color:var(--bad)' : ''}">${money(r.pending)}</td><td class="r">${money(r.bills)}</td><td class="r"><b>${money(r.collected - r.bills)}</b></td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>Total</td><td class="r">${sum(rows, r => r.occupied)}</td><td class="r">${money(sum(rows, r => r.rent))}</td><td class="r">${money(sum(rows, r => r.collected))}</td><td class="r">${money(sum(rows, r => r.pending))}</td><td class="r">${money(sum(rows, r => r.bills))}</td><td class="r">${money(sum(rows, r => r.collected - r.bills))}</td></tr></tfoot></table></div></div>`;
+  })() : ''}
   <div class="card"><div class="card-head"><h3>Rent status — ${monthLabel(m)}</h3></div>
-    ${tenants.length ? `<div class="table-wrap"><table><thead><tr><th>Tenant</th><th>Due on</th><th class="r">Rent</th><th class="r">Received</th><th>Status</th><th></th></tr></thead><tbody>${tenants.map(t => { const r = rentStatus(t, m); return `<tr><td><b>${esc(t.name)}</b><br><small>${esc(t.unit)}</small></td><td>${dateLabel(r.dueOn)}</td><td class="r">${money(r.due)}</td><td class="r">${money(r.paid)}</td><td>${STATUS_BADGE[r.state]}</td><td>${r.bal ? `<button class="btn sm" data-a="payRent" data-id="${t.id}" data-month="${m}">Record</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No tenants for this month.</div>'}
+    ${tenants.length ? `<div class="table-wrap"><table><thead><tr><th>Tenant</th><th>Due on</th><th class="r">Rent</th><th class="r">Received</th><th>Status</th><th></th></tr></thead><tbody>${tenants.map(t => { const r = rentStatus(t, m); return `<tr><td><b>${esc(t.name)}</b><br><small>${esc(placeLabel(t))}</small></td><td>${dateLabel(r.dueOn)}</td><td class="r">${money(r.due)}</td><td class="r">${money(r.paid)}</td><td>${STATUS_BADGE[r.state]}</td><td>${r.bal ? `<button class="btn sm" data-a="payRent" data-id="${t.id}" data-month="${m}">Record</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">No tenants for this month.</div>'}
   </div>`;
 }
 
 function viewTenants() {
-  const cur = thisMonth(); const active = db.tenants.filter(t => !t.vacatedOn); const past = db.tenants.filter(t => t.vacatedOn);
+  const cur = thisMonth();
+  if (ui.building !== 'all' && ui.building !== '' && !buildingName(ui.building)) ui.building = 'all';
+  const inView = t => ui.building === 'all' || (ui.building === '' ? !buildingName(t.buildingId) : t.buildingId === ui.building);
+  const shown = db.tenants.filter(inView);
+  const active = shown.filter(t => !t.vacatedOn); const past = shown.filter(t => t.vacatedOn);
   const months = Array.from({ length: 6 }, (_, i) => monthAdd(cur, i - 5));
+  const unassigned = db.tenants.some(t => !buildingName(t.buildingId));
+  const bCard = b => {
+    const s = buildingStats(b.id); const units = +b.units || 0; const vacant = units ? Math.max(0, units - s.occupied) : null;
+    const pct = s.rent ? s.collected / s.rent * 100 : 0;
+    return `<div class="ecard ${ui.building === b.id ? 'selected' : ''}"><div class="top"><div><h3>${esc(b.name)}</h3><small>${esc(b.type || '')}${b.address ? ` · ${esc(b.address)}` : ''}</small></div>
+      ${vacant ? `<span class="badge warn">${vacant} vacant</span>` : units ? '<span class="badge good">✓ Full</span>' : ''}</div>
+      <div class="meta"><div><span>Occupied</span><b>${s.occupied}${units ? ` of ${units}` : ''} unit${(units || s.occupied) === 1 ? '' : 's'}</b></div><div><span>Monthly rent</span><b>${money(s.rent)}</b></div>
+      <div><span>Collected this month</span><b>${money(s.collected)}</b></div><div><span>Pending (all months)</span><b style="${s.owed ? 'color:var(--bad)' : ''}">${money(s.owed)}</b></div>
+      <div><span>Deposits held</span><b>${money(s.deposits)}</b></div><div><span>Agreements ending ≤60d</span><b>${s.expiring}</b></div></div>
+      <div class="progress" title="${Math.round(pct)}% of this month's rent collected"><i style="width:${pct}%"></i></div>
+      ${b.propertyTaxId || b.electricityNo || b.waterNo ? `<small>${[b.propertyTaxId && `Property tax: ${esc(b.propertyTaxId)}`, b.electricityNo && `Electricity: ${esc(b.electricityNo)}`, b.waterNo && `Water: ${esc(b.waterNo)}`].filter(Boolean).join(' · ')}</small>` : ''}
+      ${b.notes ? `<small>${esc(b.notes)}</small>` : ''}
+      <div class="btn-row"><button class="btn sm ${ui.building === b.id ? 'primary' : ''}" data-a="filterBuilding" data-id="${b.id}">Show tenants</button><button class="btn sm" data-a="addTenant" data-id="${b.id}">+ Tenant here</button><button class="btn sm" data-a="editBuilding" data-id="${b.id}">Edit</button></div></div>`;
+  };
+  const chip = (id, label) => `<button class="btn sm ${ui.building === id ? 'primary' : ''}" data-a="filterBuilding" data-id="${id}">${esc(label)}</button>`;
+  const buildingsHTML = `<div class="page-head" style="margin-bottom:12px"><h2>Buildings</h2><div class="tools"><button class="btn" data-a="addBuilding">+ Add building</button></div></div>
+    ${db.buildings.length ? `<div class="grid-cards">${db.buildings.map(bCard).join('')}</div>` : '<div class="card empty">Add your buildings to group tenants, see occupancy and rent per building.</div>'}
+    <div class="page-head" style="margin:22px 0 12px"><h2>Tenants${ui.building !== 'all' ? ` — ${esc(ui.building === '' ? 'No building' : buildingName(ui.building))}` : ''}</h2><div class="tools"><button class="btn primary" data-a="addTenant">+ Add tenant</button></div></div>
+    ${db.buildings.length ? `<div class="btn-row" style="margin-bottom:14px">${chip('all', 'All buildings')}${db.buildings.map(b => chip(b.id, b.name)).join('')}${unassigned ? chip('', 'No building') : ''}</div>` : ''}`;
   const card = t => {
     const s = rentStatus(t, cur); const a = arrears(t);
     const ad = t.agreementEnd ? daysFromToday(t.agreementEnd) : null;
     const agr = ad === null ? '<span class="badge mute">No end date</span>' : ad < 0 ? `<span class="badge bad">! Expired ${dateLabel(t.agreementEnd)}</span>` : ad <= 60 ? `<span class="badge warn">◷ Ends ${dateLabel(t.agreementEnd)}</span>` : `<span class="badge good">✓ Till ${dateLabel(t.agreementEnd)}</span>`;
-    return `<div class="ecard"><div class="top"><div><h3>${esc(t.name)}</h3><small>${esc(t.unit || '')}${t.phone ? ` · ${esc(t.phone)}` : ''}</small></div>${t.vacatedOn ? '<span class="badge mute">Vacated</span>' : STATUS_BADGE[s.state]}</div>
+    return `<div class="ecard"><div class="top"><div><h3>${esc(t.name)}</h3><small>${esc(placeLabel(t))}${t.phone ? ` · ${esc(t.phone)}` : ''}</small></div>${t.vacatedOn ? '<span class="badge mute">Vacated</span>' : STATUS_BADGE[s.state]}</div>
       <div class="meta"><div><span>Monthly rent</span><b>${money(t.rent)}</b></div><div><span>Due on</span><b>${t.dueDay}${['st', 'nd', 'rd'][((+t.dueDay + 90) % 100 - 10) % 10 - 1] || 'th'} of month</b></div>
       <div><span>This month received</span><b>${money(s.paid)}</b></div><div><span>Pending (all months)</span><b style="${a.total ? 'color:var(--bad)' : ''}">${money(a.total + (s.state !== 'overdue' ? s.bal : 0))}</b></div>
       <div><span>Deposit</span><b>${t.deposit ? money(t.deposit) : '—'}</b></div><div><span>Agreement from</span><b>${dateLabel(t.start)}</b></div></div>
@@ -568,10 +646,11 @@ function viewTenants() {
       ${t.notes ? `<small>${esc(t.notes)}</small>` : ''}
       <div class="btn-row">${t.vacatedOn ? '' : `<button class="btn sm primary" data-a="payRent" data-id="${t.id}">Record rent</button>`}<button class="btn sm" data-a="rentHistory" data-id="${t.id}">History</button>${t.docId ? `<button class="btn sm" data-a="openDoc" data-id="${t.id}">📄 Agreement</button>` : ''}${t.phone && s.bal && !t.vacatedOn ? `<button class="btn sm" data-a="whatsapp" data-id="${t.id}">WhatsApp reminder</button>` : ''}<button class="btn sm" data-a="editTenant" data-id="${t.id}">Edit</button></div></div>`;
   };
-  return `<div class="page-head"><h1>Tenants & rent</h1><div class="tools"><button class="btn primary" data-a="addTenant">+ Add tenant</button></div></div>
+  return `<div class="page-head"><h1>Buildings & tenants</h1></div>
+  ${buildingsHTML}
   ${active.length ? `<div class="grid-cards">${active.map(card).join('')}</div>
   <div class="card"><div class="card-head"><h3>Rent register — last 6 months</h3></div><div class="table-wrap"><table class="reg"><thead><tr><th>Tenant</th>${months.map(m => `<th>${monthShort(m)}</th>`).join('')}</tr></thead><tbody>${active.map(t => `<tr><td><b>${esc(t.name)}</b></td>${months.map(m => tenantActiveIn(t, m) ? `<td><button class="btn link" data-a="payRent" data-id="${t.id}" data-month="${m}" title="Record rent for ${monthLabel(m)}">${STATUS_BADGE[rentStatus(t, m).state]}</button></td>` : `<td>${STATUS_BADGE.na}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`
-    : '<div class="card empty">No tenants yet. Add your first tenant with their rent, due day and agreement.</div>'}
+    : `<div class="card empty">${ui.building === 'all' ? 'No tenants yet. Add your first tenant with their rent, due day and agreement.' : 'No current tenants in this building.'}</div>`}
   ${past.length ? `<h2 style="margin:22px 0 12px">Past tenants</h2><div class="grid-cards">${past.map(card).join('')}</div>` : ''}`;
 }
 
@@ -609,10 +688,10 @@ function viewBills() {
   const monthlyLoad = sum(open, b => (REPEATS[b.repeat]?.[1] ? b.amount / REPEATS[b.repeat][1] : 0));
   return `<div class="page-head"><h1>Bills & reminders</h1><div class="tools"><button class="btn" data-a="exportIcs" title="Add all reminders to Google/Outlook/phone calendar">📅 Add to calendar</button><button class="btn primary" data-a="addBill">+ Add bill</button></div></div>
   <div class="card"><div class="card-head"><h3>Upcoming bills</h3><small>Average recurring bills ≈ ${money(monthlyLoad)} / month</small></div>
-    ${open.length ? `<ul class="list">${open.map(b => `<li><div class="grow"><div class="title">${esc(b.name)} <small>· ${esc(b.category || '')}</small></div><div class="sub">${money(b.amount)} · due ${dateLabel(b.dueDate)} · ${REPEATS[b.repeat]?.[0] || ''}${b.account ? ` · A/c ${esc(b.account)}` : ''}</div></div>${st(b)}<button class="btn sm primary" data-a="payBill" data-id="${b.id}">Paid</button><button class="btn sm" data-a="editBill" data-id="${b.id}">Edit</button></li>`).join('')}</ul>` : '<div class="empty">No bills yet. Add electricity, water, internet, property tax, insurance…</div>'}
+    ${open.length ? `<ul class="list">${open.map(b => `<li><div class="grow"><div class="title">${esc(b.name)} <small>· ${esc([b.category, buildingName(b.buildingId)].filter(Boolean).join(' · '))}</small></div><div class="sub">${money(b.amount)} · due ${dateLabel(b.dueDate)} · ${REPEATS[b.repeat]?.[0] || ''}${b.account ? ` · A/c ${esc(b.account)}` : ''}</div></div>${st(b)}<button class="btn sm primary" data-a="payBill" data-id="${b.id}">Paid</button><button class="btn sm" data-a="editBill" data-id="${b.id}">Edit</button></li>`).join('')}</ul>` : '<div class="empty">No bills yet. Add electricity, water, internet, property tax, insurance…</div>'}
   </div>
   <div class="card"><div class="card-head"><h3>Paid in</h3><div class="tools" style="display:flex;gap:8px;align-items:center">${monthBar()}</div></div>
-    ${paid.length ? `<div class="table-wrap"><table><thead><tr><th>Bill</th><th>Paid on</th><th>Mode</th><th class="r">Amount</th><th></th></tr></thead><tbody>${paid.map(p => `<tr><td><b>${esc(p.name)}</b><br><small>${esc(p.category || '')}${p.note ? ' · ' + esc(p.note) : ''}</small></td><td>${dateLabel(p.paidOn)}</td><td>${esc(p.mode || '')}</td><td class="r">${money(p.amount)}</td><td><button class="btn link" data-a="delBillPay" data-id="${p.id}">Remove</button></td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">Total</td><td class="r">${money(sum(paid, p => p.amount))}</td><td></td></tr></tfoot></table></div>` : '<div class="empty">No bills paid in this month.</div>'}
+    ${paid.length ? `<div class="table-wrap"><table><thead><tr><th>Bill</th><th>Paid on</th><th>Mode</th><th class="r">Amount</th><th></th></tr></thead><tbody>${paid.map(p => `<tr><td><b>${esc(p.name)}</b><br><small>${esc([p.category, buildingName(p.buildingId)].filter(Boolean).join(' · '))}${p.note ? ' · ' + esc(p.note) : ''}</small></td><td>${dateLabel(p.paidOn)}</td><td>${esc(p.mode || '')}</td><td class="r">${money(p.amount)}</td><td><button class="btn link" data-a="delBillPay" data-id="${p.id}">Remove</button></td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3">Total</td><td class="r">${money(sum(paid, p => p.amount))}</td><td></td></tr></tfoot></table></div>` : '<div class="empty">No bills paid in this month.</div>'}
   </div>`;
 }
 
@@ -659,7 +738,7 @@ function viewSettings() {
     <p>${lb ? `Last backup: <b>${dateLabel(lb)}</b> (${relDays(daysFromToday(lb))})` : '<span class="badge warn">◷ No backup yet</span>'}</p>
     <div class="btn-row"><button class="btn primary" data-a="exportBackup">⬇ Export backup</button><button class="btn" data-a="importBackup">⬆ Import backup</button><input type="file" id="importFile" accept="application/json,.json" class="hidden" onchange="this.files[0]&&importFile(this.files[0]);this.value=''"></div></div>
   <div class="card"><h3>Data</h3>
-    <p class="muted">${db.tenants.length} tenants · ${db.rentPayments.length} rent payments · ${db.collections.length} collection days · ${db.bills.length} bills · ${db.loans.length} loans</p>
+    <p class="muted">${db.buildings.length} buildings · ${db.tenants.length} tenants · ${db.rentPayments.length} rent payments · ${db.collections.length} collection days · ${db.bills.length} bills · ${db.loans.length} loans</p>
     <div class="btn-row"><button class="btn" data-a="sample">Load sample data</button><button class="btn danger" data-a="wipe">Delete all data</button></div></div>`;
 }
 
@@ -702,6 +781,10 @@ function loadSample() {
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const t1 = { id: uid(), name: 'Sharma Medical Store', phone: '9800000001', unit: 'Ground floor shop 1', rent: 18000, dueDay: 5, deposit: 54000, escalation: 5, start: dueDateIn(monthAdd(thisMonth(), -5), 1), agreementEnd: addMonths(today(), 1), notes: 'Sample tenant' };
   const t2 = { id: uid(), name: 'Anil Verma', phone: '9800000002', unit: 'First floor flat', rent: 12500, dueDay: 1, deposit: 25000, escalation: 10, start: dueDateIn(monthAdd(thisMonth(), -5), 1), agreementEnd: addMonths(today(), 3), notes: 'Sample tenant' };
+  const b1 = { id: uid(), name: 'Main Road Complex', type: 'Commercial', address: 'Sample address', units: 4, propertyTaxId: 'PT-0001', electricityNo: '', waterNo: '', notes: 'Sample building' };
+  const b2 = { id: uid(), name: 'Green Park House', type: 'Residential', address: 'Sample address', units: 2, propertyTaxId: '', electricityNo: '', waterNo: '', notes: 'Sample building' };
+  db.buildings.push(b1, b2);
+  t1.buildingId = b1.id; t1.unit = 'Shop 1, Ground floor'; t2.buildingId = b2.id; t2.unit = 'First floor flat';
   db.tenants.push(t1, t2);
   for (let i = 5; i >= 1; i--) {
     const m = monthAdd(thisMonth(), -i);

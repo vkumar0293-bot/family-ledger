@@ -161,6 +161,7 @@ tbody tr:hover td { background: var(--surface-2); }
 .ecard .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 13.5px; }
 .ecard .meta div span { display: block; color: var(--text-2); font-size: 12px; }
 .ecard .meta b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.ecard.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .progress { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .progress > i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 
