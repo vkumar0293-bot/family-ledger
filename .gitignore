@@ -1,0 +1,5 @@
+.claude/
+*.json.bak
+family-ledger-backup-*.json
+*.ics
+*.csv
