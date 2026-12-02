@@ -12,6 +12,21 @@ A personal app to track:
 
 Double-click `index.html`. It opens in Chrome or Edge and works offline. Nothing needs installing.
 
+## On your phone
+
+The app is online at **https://vkumar0293-bot.github.io/family-ledger/**.
+
+- **Android (Chrome):** open the link, tap **⋮ → Add to Home screen → Install**.
+- **iPhone (Safari):** open the link, tap **Share → Add to Home Screen**.
+
+Once installed it opens like a normal app, works offline and keeps its own data on the phone. To copy your records from the computer, use **Export backup** on the computer, send the file to your phone (WhatsApp to yourself, Google Drive, etc.), then use **Import backup** on the phone. Importing replaces whatever is already on that device.
+
+Only the app's code is on GitHub. Your records never leave your devices.
+
+## Updating the app
+
+After changing any file, increase `VERSION` in `sw.js` (for example `v1` → `v2`), then push to GitHub. Phones pick up the new version the second time the app is opened after the update.
+
 ## Your data
 
 - Everything is stored **only in this browser on this computer**. Nothing is uploaded anywhere.
