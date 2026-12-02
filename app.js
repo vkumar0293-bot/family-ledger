@@ -202,6 +202,7 @@ function attentionItems() {
 
 // ---------- forms ----------
 function fieldHTML(f, v) {
+  if (f.type === 'heading') return `<h3 class="fsec">${esc(f.label)}</h3>`;
   v = v ?? f.default ?? '';
   const req = f.required ? 'required' : '';
   let input;
@@ -217,8 +218,8 @@ function fieldHTML(f, v) {
   }
   return `<label class="field ${f.wide ? 'wide' : ''}"><span>${esc(f.label)}${f.required ? ' *' : ''}</span>${input}${f.hint ? `<small>${esc(f.hint)}</small>` : ''}</label>`;
 }
-function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'Save', intro = '' }) {
-  const dlg = $('#dlg');
+function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'Save', intro = '', wide = false }) {
+  const dlg = $('#dlg'); dlg.className = wide ? 'wide' : '';
   dlg.innerHTML = `<form class="form" novalidate><h2>${esc(title)}</h2>${intro}<div class="grid">${fields.map(f => fieldHTML(f, values[f.k])).join('')}</div>
     <div class="actions">${onDelete ? '<button type="button" class="btn danger" data-x="del">Delete</button>' : ''}<span class="spacer"></span>
     <button type="button" class="btn" data-x="cancel">Cancel</button><button type="submit" class="btn primary">${esc(saveLabel)}</button></div></form>`;
@@ -242,7 +243,7 @@ function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'S
   const first = form.querySelector('input:not([type=file]),select'); if (first) first.focus();
 }
 function openInfo(title, html) {
-  const dlg = $('#dlg');
+  const dlg = $('#dlg'); dlg.className = '';
   dlg.innerHTML = `<div class="form"><h2>${esc(title)}</h2>${html}<div class="actions"><span class="spacer"></span><button class="btn primary" data-x="close">Close</button></div></div>`;
   $('[data-x=close]', dlg).onclick = () => dlg.close();
   dlg.showModal();
@@ -257,6 +258,9 @@ const buildingFields = () => [
   { k: 'propertyTaxId', label: 'Property tax / khata no.', placeholder: 'optional' },
   { k: 'electricityNo', label: 'Electricity consumer no(s).', placeholder: 'optional' },
   { k: 'waterNo', label: 'Water connection no.', placeholder: 'optional' },
+  { k: 'ownerName', label: 'Owner / landlord name', placeholder: 'Used in rental agreements' },
+  { k: 'ownerRelation', label: 'Owner S/o, D/o, W/o', placeholder: 'e.g. S/o Ram Kumar' },
+  { k: 'ownerAddress', label: 'Owner address', type: 'textarea', wide: true },
   { k: 'notes', label: 'Notes', type: 'textarea', wide: true, placeholder: 'Caretaker, society, documents location…' },
 ];
 const tenantFields = () => [
@@ -482,6 +486,182 @@ async function importFile(file) {
   } catch (e) { alert('Could not import: ' + e.message); }
 }
 
+// ---------- rental agreement generator ----------
+function amountInWords(n) {
+  n = Math.round(+n || 0); if (!n) return 'Zero';
+  const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const two = x => x < 20 ? a[x] : b[Math.floor(x / 10)] + (x % 10 ? ' ' + a[x % 10] : '');
+  const three = x => (x >= 100 ? a[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' : '') : '') + (x % 100 ? two(x % 100) : '');
+  const cr = Math.floor(n / 1e7), l = Math.floor(n % 1e7 / 1e5), th = Math.floor(n % 1e5 / 1000), rest = n % 1000;
+  return [cr && (cr >= 1000 ? amountInWords(cr) : three(cr)) + ' Crore', l && two(l) + ' Lakh', th && two(th) + ' Thousand', rest && three(rest)].filter(Boolean).join(' ');
+}
+const ordinal = n => { n = +n; const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+const longDate = s => s ? `${ordinal(parse(s).getDate())} day of ${parse(s).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}` : '__________';
+const rupees = n => `${money(n)} (Rupees ${amountInWords(n)} only)`;
+
+const agreementFields = () => [
+  { type: 'heading', label: 'Agreement' },
+  { k: 'kind', label: 'Agreement type', type: 'select', options: [['residential', 'Residential rental agreement'], ['commercial', 'Commercial lease (shop / office / godown)']] },
+  { k: 'place', label: 'Place of signing (city)', required: true, placeholder: 'e.g. Lucknow' },
+  { k: 'execDate', label: 'Date of signing', type: 'date', required: true },
+  { type: 'heading', label: 'Owner (first party)' },
+  { k: 'ownerName', label: 'Owner name', required: true },
+  { k: 'ownerRelation', label: 'S/o, D/o, W/o', placeholder: 'e.g. S/o Ram Kumar' },
+  { k: 'ownerAddress', label: 'Owner address', type: 'textarea', wide: true, required: true },
+  { type: 'heading', label: 'Tenant (second party)' },
+  { k: 'tenantName', label: 'Tenant name', required: true },
+  { k: 'tenantRelation', label: 'S/o, D/o, W/o', placeholder: 'e.g. S/o Mohan Lal' },
+  { k: 'tenantAddress', label: 'Tenant permanent address', type: 'textarea', wide: true },
+  { k: 'tenantId', label: 'ID proof (type & number)', placeholder: 'e.g. Aadhaar XXXX XXXX 1234' },
+  { k: 'business', label: 'Business / trade name (commercial)', placeholder: 'e.g. Sharma Medical Store' },
+  { type: 'heading', label: 'Premises' },
+  { k: 'property', label: 'Premises description', type: 'textarea', wide: true, required: true },
+  { k: 'area', label: 'Area (sq. ft.)', type: 'number' },
+  { k: 'fixtures', label: 'Fittings & fixtures (Annexure)', type: 'textarea', placeholder: 'e.g. 4 fans, 6 tube lights, 1 geyser…' },
+  { type: 'heading', label: 'Rent & deposit' },
+  { k: 'rent', label: 'Monthly rent (₹)', type: 'number', required: true },
+  { k: 'deposit', label: 'Security deposit (₹)', type: 'number' },
+  { k: 'dueDay', label: 'Rent due by day', type: 'number', min: 1, max: 31, step: 1, required: true },
+  { k: 'payMode', label: 'Payment mode', type: 'select', options: ['bank transfer / UPI', 'cash against receipt', 'cheque', 'bank transfer / UPI or cash against receipt'] },
+  { k: 'escalation', label: 'Rent increase (%)', type: 'number', hint: 'Applied every 12 months / on renewal' },
+  { k: 'maintenance', label: 'Maintenance charges', type: 'select', options: [['included', 'Included in rent'], ['tenant', 'Paid by tenant separately'], ['none', 'Not applicable']] },
+  { k: 'maintenanceAmt', label: 'Maintenance amount (₹ / month)', type: 'number', hint: 'If paid separately' },
+  { type: 'heading', label: 'Term & exit' },
+  { k: 'start', label: 'Start date', type: 'date', required: true },
+  { k: 'term', label: 'Term (months)', type: 'number', step: 1, min: 1, required: true, hint: '11 months is common; longer usually needs registration' },
+  { k: 'lockin', label: 'Lock-in (months)', type: 'number', step: 1, default: 0 },
+  { k: 'notice', label: 'Notice period (months)', type: 'number', step: 1, min: 0, default: 1 },
+  { k: 'painting', label: 'Painting on vacating', type: 'select', options: [['tenant', 'Tenant pays painting / cleaning'], ['owner', 'Owner bears painting'], ['none', 'Not mentioned']] },
+  { k: 'stampBy', label: 'Stamp duty & registration paid by', type: 'select', options: ['the Tenant', 'the Owner', 'both parties equally'] },
+  { type: 'heading', label: 'Signatures & extras' },
+  { k: 'witness1', label: 'Witness 1 (name, address)' },
+  { k: 'witness2', label: 'Witness 2 (name, address)' },
+  { k: 'extra', label: 'Additional clauses (one per line)', type: 'textarea', wide: true, placeholder: 'e.g. Tenant shall not keep pets.\nTwo-wheeler parking allotted in front.' },
+  { k: 'updateTenant', label: 'Update tenant record with this rent, deposit & dates?', type: 'select', options: [['yes', 'Yes'], ['no', 'No'] ], wide: true },
+];
+
+function agreementDefaults(t) {
+  const b = db.buildings.find(x => x.id === t.buildingId) || {};
+  const last = db.settings.lastAgreement || {};
+  const commercial = b.type === 'Commercial' || (b.type !== 'Residential' && /shop|godown|office|store|showroom/i.test((t.unit || '') + ' ' + t.name));
+  const start = t.start || today();
+  const term = t.agreementEnd ? Math.max(1, Math.round((parse(t.agreementEnd) - parse(start)) / (30.4375 * 86400000))) : 11;
+  return {
+    kind: commercial ? 'commercial' : 'residential', place: last.place || '', execDate: today(),
+    ownerName: b.ownerName || last.ownerName || '', ownerRelation: b.ownerName ? (b.ownerRelation || '') : (last.ownerRelation || ''), ownerAddress: b.ownerAddress || last.ownerAddress || '',
+    tenantName: t.name, tenantRelation: '', tenantAddress: '', tenantId: '', business: commercial ? t.name : '',
+    property: [t.unit, b.name, b.address].filter(Boolean).join(', '), area: '', fixtures: '',
+    rent: t.rent, deposit: t.deposit || '', dueDay: t.dueDay || 5, payMode: 'bank transfer / UPI', escalation: t.escalation ?? '',
+    maintenance: 'included', maintenanceAmt: '', start, term, lockin: commercial ? 6 : 0, notice: commercial ? 3 : 1, painting: 'tenant', stampBy: 'the Tenant',
+    witness1: '', witness2: '', extra: '', updateTenant: 'yes',
+  };
+}
+
+function agreementHTML(v) {
+  const e = esc; const com = v.kind === 'commercial';
+  const O = com ? 'LESSOR' : 'OWNER', T = com ? 'LESSEE' : 'TENANT';
+  const o = com ? 'Lessor' : 'Owner', tn = com ? 'Lessee' : 'Tenant';
+  const end = addMonths(v.start, +v.term || 11); const endDate = iso(new Date(parse(end).getTime() - 86400000));
+  const blank = s => s ? e(s) : '____________________';
+  const cl = [];
+  cl.push(`<b>Term.</b> The ${o} hereby lets the Premises to the ${tn} for a period of <b>${+v.term} (${amountInWords(+v.term).toLowerCase()}) months</b> commencing from <b>${longDate(v.start)}</b> and ending on <b>${longDate(endDate)}</b>. The term may be renewed by mutual consent in writing on such terms as may then be agreed.`);
+  cl.push(`<b>Rent.</b> The ${tn} shall pay a monthly rent of <b>${rupees(v.rent)}</b>${v.maintenance === 'included' ? ', inclusive of maintenance charges,' : ''} in advance on or before the <b>${ordinal(v.dueDay)}</b> day of each English calendar month, by ${e(v.payMode)}. The ${o} shall issue a receipt for every cash payment.`);
+  if (+v.escalation) cl.push(`<b>Increase in rent.</b> On completion of every twelve months, and on every renewal of this agreement, the monthly rent shall be increased by <b>${+v.escalation}%</b> over the last paid rent.`);
+  cl.push(+v.deposit
+    ? `<b>Security deposit.</b> The ${tn} has paid / shall pay to the ${o} an interest-free refundable security deposit of <b>${rupees(v.deposit)}</b>. The deposit shall be refunded at the time the ${tn} hands over vacant possession of the Premises, after deducting any unpaid rent, unpaid utility bills and the cost of repairing any damage beyond normal wear and tear.`
+    : `<b>Security deposit.</b> No security deposit is payable under this agreement.`);
+  cl.push(`<b>Utilities${v.maintenance === 'tenant' ? ' and maintenance' : ''}.</b> Electricity and water charges for the Premises shall be borne by the ${tn} as per actual consumption / meter readings and paid directly to the authorities or to the ${o}, as applicable, on time.${v.maintenance === 'tenant' ? ` In addition, the ${tn} shall pay maintenance charges of ${+v.maintenanceAmt ? rupees(v.maintenanceAmt) + ' per month' : 'such amount as is levied'}.` : ''} Property tax on the Premises shall be paid by the ${o}.`);
+  cl.push(com
+    ? `<b>Use.</b> The Premises shall be used only for the lawful business of the ${tn}${v.business ? ` carried on under the name <b>${e(v.business)}</b>` : ''}. The ${tn} shall obtain and maintain, at their own cost, all licences and registrations required for the business (such as shop &amp; establishment, trade licence and GST) and shall be solely responsible for all taxes and liabilities arising from the business. No hazardous, illegal or immoral activity shall be carried on, and no inflammable or hazardous goods shall be stored in the Premises.`
+    : `<b>Use.</b> The Premises shall be used only for residential purposes by the ${tn} and their family members. No illegal, immoral or commercial activity shall be carried on in the Premises, and no inflammable or hazardous goods shall be stored there.`);
+  cl.push(`<b>No subletting.</b> The ${tn} shall not sublet, assign, transfer or part with possession of the whole or any part of the Premises to anyone, in any manner.`);
+  cl.push(`<b>Repairs and alterations.</b> Minor day-to-day repairs (such as replacing bulbs, fuses, tap washers and switches) shall be done by the ${tn} at their own cost. Major and structural repairs shall be the responsibility of the ${o}. The ${tn} shall not make any structural additions or alterations to the Premises without the prior written consent of the ${o}.`);
+  cl.push(`<b>Care of premises.</b> The ${tn} shall keep the Premises and the fittings and fixtures in good and clean condition, and shall abide by the rules of the building / society / local authority.`);
+  cl.push(`<b>Inspection.</b> The ${o} or their authorised representative may inspect the Premises at a reasonable time after giving prior notice to the ${tn}.`);
+  if (+v.lockin) cl.push(`<b>Lock-in period.</b> The first <b>${+v.lockin} months</b> of the term shall be a lock-in period. If the ${tn} vacates during the lock-in period, the ${tn} shall pay rent for the remaining lock-in period. The ${o} shall not ask the ${tn} to vacate during the lock-in period except for breach of this agreement.`);
+  cl.push(`<b>Termination by notice.</b> Either party may terminate this agreement${+v.lockin ? ' after the lock-in period' : ''} by giving <b>${+v.notice || 1} month${(+v.notice || 1) > 1 ? 's' : ''}</b> notice in writing to the other party, or rent for the notice period in lieu of notice.`);
+  cl.push(`<b>Default.</b> If the rent remains unpaid for two consecutive months, or the ${tn} breaches any term of this agreement, the ${o} may terminate this agreement and take back possession of the Premises, without prejudice to the ${o}'s right to recover all dues.`);
+  cl.push(`<b>Handing over.</b> On expiry or earlier termination of this agreement, the ${tn} shall hand over peaceful and vacant possession of the Premises to the ${o} in the same condition in which it was received, subject to normal wear and tear.${v.painting === 'tenant' ? ` The cost of painting and cleaning of the Premises at the time of vacating shall be borne by the ${tn}.` : v.painting === 'owner' ? ` Painting of the Premises after vacating shall be done by the ${o} at their own cost.` : ''} If the ${tn} fails to vacate, they shall be liable to pay double the monthly rent for the period of unauthorised occupation.`);
+  cl.push(`<b>Verification.</b> The ${tn} has provided identity and address proof to the ${o} and shall co-operate in tenant verification with the local police as required by law.`);
+  if (v.fixtures) cl.push(`<b>Fittings and fixtures.</b> The Premises are let out along with the fittings and fixtures listed in Annexure I, which the ${tn} shall return in good working condition.`);
+  cl.push(`<b>Stamp duty and registration.</b> The stamp duty and registration charges (if any) for this agreement shall be borne by ${e(v.stampBy)}.`);
+  for (const line of (v.extra || '').split('\n').map(s => s.trim()).filter(Boolean)) cl.push(e(line));
+  cl.push(`<b>Jurisdiction.</b> Any dispute arising out of this agreement shall be subject to the jurisdiction of the courts at ${blank(v.place)}.`);
+
+  return `<div class="stamp">[ Space for non-judicial stamp paper / e-stamp of appropriate value ]</div>
+  <h1>${com ? 'LEASE AGREEMENT (COMMERCIAL PREMISES)' : 'RENTAL AGREEMENT'}</h1>
+  <p>This ${com ? 'Lease' : 'Rental'} Agreement is made and executed at <b>${blank(v.place)}</b> on this <b>${longDate(v.execDate)}</b>,</p>
+  <p class="c"><b>BETWEEN</b></p>
+  <p><b>${blank(v.ownerName)}</b>${v.ownerRelation ? `, ${e(v.ownerRelation)}` : ''}, residing at ${blank(v.ownerAddress)} (hereinafter called the "<b>${O}</b>", which expression shall, unless repugnant to the context, include their heirs, legal representatives, executors and assigns) of the <b>FIRST PART</b>;</p>
+  <p class="c"><b>AND</b></p>
+  <p><b>${blank(v.tenantName)}</b>${v.tenantRelation ? `, ${e(v.tenantRelation)}` : ''}${com && v.business && v.business !== v.tenantName ? `, proprietor of <b>${e(v.business)}</b>` : ''}, having permanent address at ${blank(v.tenantAddress)}${v.tenantId ? `, holding ${e(v.tenantId)}` : ''} (hereinafter called the "<b>${T}</b>", which expression shall, unless repugnant to the context, include their heirs, legal representatives and permitted assigns) of the <b>SECOND PART</b>.</p>
+  <p><b>WHEREAS</b> the ${o} is the absolute owner of, and is fully entitled to let out, the ${com ? 'commercial' : 'residential'} premises described as <b>${blank(v.property)}</b>${+v.area ? `, admeasuring approximately <b>${+v.area} sq. ft.</b>` : ''} (hereinafter called the "<b>Premises</b>");</p>
+  <p><b>AND WHEREAS</b> the ${tn} has requested the ${o} to let out the Premises ${com ? 'for the purpose of their business' : 'for residential use'}, and the ${o} has agreed to do so on the terms and conditions set out below.</p>
+  <p><b>NOW THIS AGREEMENT WITNESSETH AND IT IS HEREBY AGREED BY AND BETWEEN THE PARTIES AS FOLLOWS:</b></p>
+  <ol>${cl.map(c => `<li>${c}</li>`).join('')}</ol>
+  <p><b>IN WITNESS WHEREOF</b> the parties have signed this agreement at ${blank(v.place)} on the day, month and year first written above, in the presence of the witnesses below.</p>
+  <table class="sig"><tr><td><div class="line"></div><b>${O}</b><br>${blank(v.ownerName)}</td><td><div class="line"></div><b>${T}</b><br>${blank(v.tenantName)}</td></tr></table>
+  <p><b>WITNESSES:</b></p>
+  <table class="sig"><tr><td><div class="line"></div>1. ${blank(v.witness1)}</td><td><div class="line"></div>2. ${blank(v.witness2)}</td></tr></table>
+  ${v.fixtures ? `<div class="annex"><h2>ANNEXURE I — FITTINGS AND FIXTURES</h2><ol>${v.fixtures.split(/\n|,/).map(s => s.trim()).filter(Boolean).map(s => `<li>${e(s)}</li>`).join('')}</ol>
+  <table class="sig"><tr><td><div class="line"></div><b>${O}</b></td><td><div class="line"></div><b>${T}</b></td></tr></table></div>` : ''}`;
+}
+
+const DOC_CSS = `.agr{font-family:"Times New Roman",Georgia,serif;font-size:12.5pt;line-height:1.6;color:#111;background:#fff}
+.agr h1{font-size:16pt;text-align:center;text-decoration:underline;margin:10px 0 18px;letter-spacing:.03em}
+.agr h2{font-size:13pt;text-align:center;text-decoration:underline;margin:0 0 12px}
+.agr p{margin:0 0 10px;text-align:justify}.agr .c{text-align:center}
+.agr ol{margin:0 0 12px;padding-left:24px}.agr li{margin-bottom:8px;text-align:justify}
+.agr .stamp{border:1px dashed #999;color:#777;text-align:center;padding:50px 10px;margin-bottom:16px;font-size:10.5pt;font-style:italic}
+.agr .sig{width:100%;border-collapse:collapse;margin:30px 0 14px}.agr .sig td{width:50%;vertical-align:top;padding:0 18px 0 0;border:0;font-size:12pt}
+.agr .line{border-bottom:1px solid #111;height:44px;margin-bottom:4px;width:85%}
+.agr .annex{page-break-before:always;break-before:page;margin-top:24px}`;
+
+Object.assign(actions, {
+  makeAgreement(id) {
+    const t = db.tenants.find(x => x.id === id);
+    const values = Object.assign(agreementDefaults(t), t.agreementData || {}, { execDate: today(), updateTenant: 'yes' });
+    openForm({ title: `Rental agreement — ${t.name}`, fields: agreementFields(), values, wide: true, saveLabel: 'Preview agreement →',
+      intro: `<div class="note">Fields are filled in from the tenant and building. Change anything you need, then preview. You can also edit the wording directly in the preview. This is a standard template, not legal advice — for long or high-value leases, have a lawyer check it and register it where required.</div>`,
+      onSave: v => {
+        t.agreementData = v;
+        db.settings.lastAgreement = { place: v.place, ownerName: v.ownerName, ownerRelation: v.ownerRelation, ownerAddress: v.ownerAddress };
+        const b = db.buildings.find(x => x.id === t.buildingId);
+        if (b && !b.ownerName) Object.assign(b, { ownerName: v.ownerName, ownerRelation: v.ownerRelation, ownerAddress: v.ownerAddress });
+        if (v.updateTenant === 'yes') {
+          const end = iso(new Date(parse(addMonths(v.start, +v.term)).getTime() - 86400000));
+          Object.assign(t, { rent: +v.rent, deposit: v.deposit, dueDay: +v.dueDay, escalation: v.escalation, start: v.start, agreementEnd: end });
+        }
+        setTimeout(() => showAgreement(t), 0);
+      } });
+  },
+});
+
+function showAgreement(t) {
+  const v = t.agreementData; const dlg = $('#dlg'); dlg.className = 'doc';
+  const file = `${v.kind === 'commercial' ? 'Lease' : 'Rental'}-Agreement-${(v.tenantName || 'tenant').replace(/[^\w]+/g, '-')}-${v.start}`;
+  dlg.innerHTML = `<div class="doc-bar"><b>Preview — click any text to edit it</b><span class="spacer"></span>
+    <button class="btn sm" data-x="back">← Edit fields</button><button class="btn sm" data-x="word">⬇ Word</button><button class="btn sm primary" data-x="print">🖨 Print / Save PDF</button><button class="btn sm" data-x="close" aria-label="Close">✕</button></div>
+    <div class="doc-scroll"><article class="agr page" contenteditable="true" spellcheck="false">${agreementHTML(v)}</article></div>`;
+  const art = $('article', dlg);
+  $('[data-x=close]', dlg).onclick = () => dlg.close();
+  $('[data-x=back]', dlg).onclick = () => { dlg.close(); actions.makeAgreement(t.id); };
+  $('[data-x=word]', dlg).onclick = () => {
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${esc(file)}</title><style>@page{size:A4;margin:2cm}${DOC_CSS}</style></head><body class="agr">${art.innerHTML}</body></html>`;
+    download(file + '.doc', '﻿' + html, 'application/msword'); toast('Downloaded — opens in Word / Google Docs');
+  };
+  $('[data-x=print]', dlg).onclick = () => {
+    let p = $('#printArea'); if (!p) { p = document.createElement('div'); p.id = 'printArea'; document.body.appendChild(p); }
+    p.innerHTML = `<article class="agr">${art.innerHTML}</article>`;
+    const old = document.title; document.title = file;
+    document.body.classList.add('printing'); window.print();
+    setTimeout(() => { document.body.classList.remove('printing'); document.title = old; }, 500);
+  };
+  dlg.showModal();
+}
+(() => { const s = document.createElement('style'); s.textContent = DOC_CSS; document.head.appendChild(s); })();
+
 // ---------- calendar export ----------
 function buildIcs() {
   const ymd = s => s.replace(/-/g, '');
@@ -644,7 +824,7 @@ function viewTenants() {
       <div><span>Deposit</span><b>${t.deposit ? money(t.deposit) : '—'}</b></div><div><span>Agreement from</span><b>${dateLabel(t.start)}</b></div></div>
       <div>${agr}${t.escalation ? ` <span class="badge mute">+${t.escalation}% / yr</span>` : ''}</div>
       ${t.notes ? `<small>${esc(t.notes)}</small>` : ''}
-      <div class="btn-row">${t.vacatedOn ? '' : `<button class="btn sm primary" data-a="payRent" data-id="${t.id}">Record rent</button>`}<button class="btn sm" data-a="rentHistory" data-id="${t.id}">History</button>${t.docId ? `<button class="btn sm" data-a="openDoc" data-id="${t.id}">📄 Agreement</button>` : ''}${t.phone && s.bal && !t.vacatedOn ? `<button class="btn sm" data-a="whatsapp" data-id="${t.id}">WhatsApp reminder</button>` : ''}<button class="btn sm" data-a="editTenant" data-id="${t.id}">Edit</button></div></div>`;
+      <div class="btn-row">${t.vacatedOn ? '' : `<button class="btn sm primary" data-a="payRent" data-id="${t.id}">Record rent</button>`}<button class="btn sm" data-a="rentHistory" data-id="${t.id}">History</button>${t.docId ? `<button class="btn sm" data-a="openDoc" data-id="${t.id}">📄 Signed copy</button>` : ''}${t.vacatedOn ? '' : `<button class="btn sm" data-a="makeAgreement" data-id="${t.id}">📝 ${t.agreementData ? 'Agreement' : 'Make agreement'}</button>`}${t.phone && s.bal && !t.vacatedOn ? `<button class="btn sm" data-a="whatsapp" data-id="${t.id}">WhatsApp reminder</button>` : ''}<button class="btn sm" data-a="editTenant" data-id="${t.id}">Edit</button></div></div>`;
   };
   return `<div class="page-head"><h1>Buildings & tenants</h1></div>
   ${buildingsHTML}

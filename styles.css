@@ -227,6 +227,25 @@ details.tbl summary { cursor: pointer; color: var(--text-2); }
 #toast.show { opacity: 1; transform: translateX(-50%); }
 @media (max-width: 760px) { #toast { bottom: 84px; } }
 
+/* Agreement form + document preview */
+dialog.wide { width: min(820px, calc(100vw - 24px)); }
+.fsec { grid-column: 1 / -1; margin: 8px 0 -4px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 14px; color: var(--accent); }
+.fsec:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+dialog.doc { width: min(960px, 100vw); height: min(96vh, 100dvh); max-height: none; max-width: none; display: flex; flex-direction: column; padding: 0; }
+dialog.doc:not([open]) { display: none; }
+.doc-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.doc-scroll { flex: 1; overflow: auto; background: var(--surface-2); padding: 18px; }
+.agr.page { max-width: 794px; margin: 0 auto; padding: 56px 64px; box-shadow: 0 2px 12px rgba(0,0,0,.15); border-radius: 2px; outline: none; }
+.agr.page:focus { box-shadow: 0 0 0 2px var(--accent); }
+@media (max-width: 600px) { .doc-scroll { padding: 6px; } .agr.page { padding: 22px 18px; font-size: 11.5pt; } }
+#printArea { display: none; }
+@media print {
+  @page { size: A4; margin: 2cm; }
+  body.printing > :not(#printArea) { display: none !important; }
+  body.printing #printArea { display: block; }
+  body.printing { background: #fff; }
+}
+
 .reg td, .reg th { text-align: center; }
 .reg td:first-child, .reg th:first-child { text-align: left; }
 .note { background: var(--info-bg); color: var(--info); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
